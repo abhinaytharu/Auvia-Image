@@ -191,3 +191,7 @@ photo mark. The script rasterises the same geometry into the PNG sizes that
 Chrome needs for the toolbar, drawn in white on the gradient tile so it
 stays legible on a light and on a dark toolbar. `test/icon-preview.html`
 shows them all side by side.
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
