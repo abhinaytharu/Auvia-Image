@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <title>Auvia Image</title>
+  <!-- the black tile -->
+  <rect x="0" y="0" width="24" height="24" rx="5" fill="#000000"/>
+  <!-- the sheet behind, tilted -->
+  <g transform="rotate(-15 15.1 8.3)">
+    <rect x="9.4" y="2.6" width="11.4" height="11.4" rx="3.2"
+          fill="none" stroke="#ffffff" stroke-width="1.5"/>
+  </g>
+  <!-- the sheet in front -->
+  <rect x="3.2" y="9.2" width="11.4" height="11.4" rx="3.2"
+        fill="none" stroke="#ffffff" stroke-width="1.5"/>
+  <!-- the photo on the front sheet: a dot and a rising slope -->
+  <circle cx="11.2" cy="12.8" r="1.4" fill="#ffffff"/>
+  <path d="M5.4 17.8 8.4 14.4 10.6 16.6 12.4 15 13.4 17.8"
+        fill="none" stroke="#ffffff" stroke-width="1.7"
+        stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

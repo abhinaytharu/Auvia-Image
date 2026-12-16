@@ -1,0 +1,81 @@
+{
+  "manifest_version": 3,
+  "name": "Auvia Image",
+  "version": "1.1.0",
+  "description": "Replaces Chrome's default image page with a Microsoft Photos-style viewer and editor.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Auvia Image",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*/*.jpg*",
+        "*://*/*.jpeg*",
+        "*://*/*.png*",
+        "*://*/*.webp*",
+        "*://*/*.gif*",
+        "*://*/*.bmp*",
+        "*://*/*.avif*",
+        "*://*/*.svg*",
+        "*://*/*.JPG*",
+        "*://*/*.JPEG*",
+        "*://*/*.PNG*",
+        "*://*/*.WEBP*",
+        "*://*/*.GIF*",
+        "*://*/*.BMP*",
+        "*://*/*.AVIF*",
+        "*://*/*.SVG*",
+        "file:///*"
+      ],
+      "run_at": "document_start",
+      "all_frames": false,
+      "js": [
+        "lib/transform.js",
+        "lib/exif.js",
+        "lib/image-loader.js",
+        "lib/history.js",
+        "lib/adjust-worker.js",
+        "content/detector.js",
+        "content/bootstrap.js",
+        "content/bars.js",
+        "content/panels.js",
+        "content/viewer.js",
+        "content/properties.js",
+        "content/dropdown.js",
+        "content/adjustments.js",
+        "content/crop.js",
+        "content/export.js",
+        "content/editor.js",
+        "content/shortcuts.js"
+      ],
+      "css": []
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "ui/viewer.css",
+        "workers/adjust.worker.js"
+      ],
+      "matches": ["<all_urls>"]
+    }
+  ]
+}

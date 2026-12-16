@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Auvia Image - icon</title>
+<style>
+  body { margin: 0; padding: 32px; background: #16161a; color: #d7dae0;
+         font: 13px/1.6 "Segoe UI", system-ui, sans-serif; }
+  .row { display: flex; gap: 40px; align-items: flex-end; margin-bottom: 36px; }
+  .cell { text-align: center; }
+  .tile { background: linear-gradient(180deg, #60a5fa, #8b5cf6); border-radius: 24%; }
+  .dark { background: #000; border-radius: 0; padding: 24px; }
+  .light { background: #fff; border-radius: 0; padding: 24px; }
+  .dark svg { stroke: #fff; }
+  .light svg { stroke: #111; }
+  span { display: block; margin-top: 10px; font-size: 11px; color: #9a9aa4; }
+</style>
+</head>
+<body>
+<div class="row" id="rows"></div>
+
+<script>
+const GLYPH =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" ' +
+  'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+  '<rect x="8.6" y="3.4" width="12" height="12" rx="3"/>' +
+  '<rect x="3.4" y="8.6" width="12" height="12" rx="3"/>' +
+  '<path d="M6.6 16.9 12.7 12.1"/>' +
+  '<circle cx="7.6" cy="12.2" r="1.05"/></svg>';
+
+const rows = document.getElementById('rows');
+
+function cell(html, label) {
+  const c = document.createElement('div');
+  c.className = 'cell';
+  c.innerHTML = html + '<span>' + label + '</span>';
+  rows.appendChild(c);
+}
+
+// The png tiles.
+[16, 32, 48, 128].forEach((size) => {
+  cell('<img src="/icons/icon' + size + '.png" width="' + size + '" height="' + size + '">', size + ' png');
+});
+
+// The svg on its own.
+cell(GLYPH.replace('<svg ', '<svg width="128" height="128" stroke="#fff" '), 'svg 128');
+cell('<div class="dark">' + GLYPH.replace('<svg ', '<svg width="96" height="96" stroke="#fff" ') + '</div>', 'on dark');
+cell('<div class="light">' + GLYPH.replace('<svg ', '<svg width="96" height="96" stroke="#111" ') + '</div>', 'on light');
+</script>
+</body>
+</html>

@@ -1,0 +1,916 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Auvia Image - browser harness</title>
+<style>
+  body { margin: 0; font: 13px/1.5 Consolas, monospace; background: #14161a; color: #d7dae0; }
+  #out { position: fixed; inset: 0; z-index: 9999; margin: 0; padding: 16px; background: #14161a;
+         overflow: auto; white-space: pre-wrap; }
+  #stage-host { width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<div id="stage-host"></div>
+<pre id="out">running…</pre>
+
+<script src="/lib/transform.js"></script>
+<script src="/lib/exif.js"></script>
+<script src="/lib/image-loader.js"></script>
+<script src="/lib/history.js"></script>
+<script src="/lib/adjust-worker.js"></script>
+<script src="/content/detector.js"></script>
+<script src="/content/bars.js"></script>
+<script src="/content/panels.js"></script>
+<script src="/content/viewer.js"></script>
+<script src="/content/properties.js"></script>
+<script src="/content/dropdown.js"></script>
+<script src="/content/adjustments.js"></script>
+<script src="/content/crop.js"></script>
+<script src="/content/export.js"></script>
+<script src="/content/editor.js"></script>
+<script src="/content/shortcuts.js"></script>
+<script>
+window.chrome = {
+  runtime: {
+    getURL: (p) => '/' + p,
+    sendMessage: (msg, cb) => { if (cb) { chrome.runtime.lastError = null; cb({ ok: false, error: 'no background in harness' }); } },
+    lastError: null
+  }
+};
+
+const IMG = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='160'>" +
+            "<rect width='240' height='160' fill='%2324679a'/><rect x='40' y='40' width='160' height='80' fill='%23e8b04b'/></svg>";
+
+const results = [];
+async function check(name, fn) {
+  try {
+    const detail = await fn();
+    results.push({ name: name, ok: true, detail: detail === undefined ? '' : String(detail) });
+  } catch (e) {
+    results.push({ name: name, ok: false, detail: e.message });
+  }
+}
+function assert(cond, msg) { if (!cond) throw new Error(msg || 'assertion failed'); }
+
+async function report() {
+  const lines = results.map((r) =>
+    (r.ok ? 'ok   ' : 'FAIL ') + r.name + (r.detail ? '  [' + r.detail + ']' : ''));
+  const failed = results.filter((r) => !r.ok).length;
+  lines.push('');
+  lines.push((results.length - failed) + ' passed, ' + failed + ' failed');
+
+  const out = document.getElementById('out');
+  out.textContent = lines.join('\n');
+  out.className = failed ? 'fail' : 'ok';
+
+  return fetch('/results', { method: 'POST', body: JSON.stringify(results) });
+}
+
+async function main() {
+  // --- build the shadow DOM the same way bootstrap.js does ---------------
+  const host = document.getElementById('stage-host');
+  const shadow = host.attachShadow({ mode: 'open' });
+  const link = document.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = '/ui/viewer.css';
+  shadow.appendChild(link);
+  await new Promise((r) => link.addEventListener('load', r, { once: true }));
+
+  const fixture = new Image();
+  await new Promise((res, rej) => { fixture.onload = res; fixture.onerror = rej; fixture.src = IMG; });
+
+  // Stand in for the loader so the harness does not need a network fetch.
+  // The real loader is kept for the tests that exercise it.
+  const realLoad = window.PV.ImageLoader.load.bind(window.PV.ImageLoader);
+  window.PV.ImageLoader.load = async () => ({
+    sourceUrl: IMG,
+    name: 'fixture.svg',
+    mimeType: 'image/svg+xml',
+    size: 1234,
+    lastModified: null,
+    width: fixture.naturalWidth,
+    height: fixture.naturalHeight,
+    buffer: null,
+    exif: null,
+    editable: true,
+    editReason: '',
+    bitmap: null,
+    fallbackImg: fixture
+  });
+
+  const V = window.PV.Viewer;
+  V.init(shadow, IMG, fixture);
+  await new Promise((r) => setTimeout(r, 400));
+
+  const root = shadow.querySelector('.pv-root');
+  const stage = shadow.querySelector('#stage');
+  const wrap = shadow.querySelector('#canvasWrap');
+  const viewImg = shadow.querySelector('#viewImg');
+  const errorEl = shadow.querySelector('#error');
+  const zoomBtn = shadow.querySelector('#zoomLabel');
+
+  const centre = (el, box) => {
+    const r = el.getBoundingClientRect();
+    const b = box.getBoundingClientRect();
+    return [
+      Math.abs((r.left + r.width / 2) - (b.left + b.width / 2)),
+      Math.abs((r.top + r.height / 2) - (b.top + b.height / 2))
+    ];
+  };
+
+  // --- viewer -------------------------------------------------------------
+  await check('the CSS variables resolve inside the shadow tree', () => {
+    const v = getComputedStyle(root).getPropertyValue('--pv-bar-h').trim();
+    assert(v === '52px', '--pv-bar-h=' + JSON.stringify(v));
+    const bar = shadow.querySelector('.pv-topbar').getBoundingClientRect();
+    assert(Math.abs(bar.height - 52) < 1, 'bar height=' + bar.height);
+    return '--pv-bar-h=' + v + ', bar height=' + bar.height;
+  });
+
+  await check('the stage fills the viewport between the bars', () => {
+    const s = stage.getBoundingClientRect();
+    assert(Math.abs(s.width - window.innerWidth) < 1, 'stage width=' + s.width);
+    assert(s.height > 200, 'stage height=' + s.height);
+    return s.width + 'x' + s.height;
+  });
+
+  await check('the error overlay stays hidden until something fails', () => {
+    const d = getComputedStyle(errorEl).display;
+    assert(d === 'none', 'display=' + d);
+    return 'display=' + d;
+  });
+
+  await check('the canvas wrap is sized to the image', () => {
+    assert(wrap.style.width === '240px', 'width=' + wrap.style.width);
+    assert(wrap.style.height === '160px', 'height=' + wrap.style.height);
+  });
+
+  await check('the image is centred in the stage', () => {
+    const [dx, dy] = centre(viewImg, stage);
+    assert(dx < 1 && dy < 1, 'offset ' + dx.toFixed(2) + ',' + dy.toFixed(2));
+    return 'offset ' + dx.toFixed(2) + ',' + dy.toFixed(2);
+  });
+
+  await check('the zoom label reads 100% for the fitted view', () => {
+    const expected = Math.round(Math.min(stage.clientWidth / 240, stage.clientHeight / 160) * 0.96 * 100);
+    // The photo opens fitted, so the readout is 100% even though the real
+    // scale is different.
+    assert(zoomBtn.textContent === '100%', 'the zoom label shows ' + zoomBtn.textContent);
+    assert(Math.abs(V.view.scale - expected / 100) < 0.01, 'the zoom is ' + V.view.scale);
+    return '100% (the real scale is ' + Math.round(expected) + '%)';
+  });
+
+  await check('zooming in counts up from 100%', () => {
+    V.view.scale = V.view.scale * 2;
+    V.applyTransform();
+    const zoomed = zoomBtn.textContent;
+    assert(zoomed === '200%', 'the label shows ' + zoomed);
+    V.fitToStage();
+    return zoomed;
+  });
+
+  await check('the zoom label toggles between fit and 100%', () => {
+    zoomBtn.click();
+    const first = zoomBtn.textContent;
+    zoomBtn.click();
+    const second = zoomBtn.textContent;
+    assert(first !== second, 'both clicks gave ' + first);
+    assert(second === '100%', 'the second click did not go back to the fitted view: ' + second);
+    return first + ' then ' + second;
+  });
+
+  await check('the top bar is not covered by the scrim', () => {
+    const bar = shadow.querySelector('.pv-topbar');
+    const scrim = shadow.querySelector('#scrim');
+    const bz = parseInt(getComputedStyle(bar).zIndex, 10);
+    const sz = parseInt(getComputedStyle(scrim).zIndex, 10);
+    assert(bz > sz, 'bar z=' + bz + ' scrim z=' + sz);
+    return 'bar z=' + bz + ' > scrim z=' + sz;
+  });
+
+  await check('fullscreen uses the whole document', async () => {
+    const original = document.documentElement.requestFullscreen;
+    let called = false;
+    document.documentElement.requestFullscreen = function () {
+      called = true;
+      return Promise.resolve();
+    };
+
+    V.toggleFullscreen();
+    document.documentElement.requestFullscreen = original;
+
+    assert(called, 'the fullscreen was not requested on the document');
+    return 'document';
+  });
+
+  await check('fullscreen hides the panels', async () => {
+    const img = shadow.querySelector('#viewImg');
+    V.openPanel('properties');
+    await new Promise((r) => setTimeout(r, 100));
+
+    V.setFullscreenState(false);
+    await new Promise((r) => setTimeout(r, 350));
+    // Start from the fit zoom, so the photo is expected to grow.
+    V.fitToStage();
+    await new Promise((r) => setTimeout(r, 100));
+    const before = img.getBoundingClientRect().height;
+
+    V.setFullscreenState(true);
+    await new Promise((r) => setTimeout(r, 350));
+
+    assert(root.classList.contains('pv-fullscreen'), 'the fullscreen class was not set');
+    const bar = shadow.querySelector('.pv-topbar');
+    const bottom = shadow.querySelector('.pv-bottombar');
+    const panel = shadow.querySelector('#panel');
+    assert(getComputedStyle(bar).opacity === '0', 'the top bar is still visible');
+    assert(getComputedStyle(bottom).opacity === '0', 'the bottom bar is still visible');
+    assert(getComputedStyle(panel).opacity === '0', 'the side panel is still visible');
+
+    // The image gets the whole screen. The overlay root is the viewport,
+    // so compare against it rather than window.innerHeight, which counts
+    // any scrollbar.
+    const s = stage.getBoundingClientRect();
+    const full = root.getBoundingClientRect();
+    assert(s.width > full.width - 2, 'the stage is still ' + s.width + ' wide');
+    assert(s.height > full.height - 2, 'the stage is still ' + s.height + ' tall');
+
+    // And the photo really uses that height.
+    const after = img.getBoundingClientRect().height;
+    assert(after > before, 'the photo did not grow: ' + before + ' -> ' + after);
+
+    V.setFullscreenState(false);
+    await new Promise((r) => setTimeout(r, 350));
+    assert(getComputedStyle(bar).opacity === '1', 'the top bar did not come back');
+    V.forceClosePanel();
+    return 'hidden';
+  });
+
+  await check('the properties panel escapes hostile file names', () => {
+    const body = shadow.querySelector('#panelBody');
+    V.openPanel('properties');
+    V.data.name = '<img src=x onerror=alert(1)>.jpg';
+    window.PV.Properties.render(body, V.data);
+    assert(body.innerHTML.indexOf('<img src=x') === -1, 'raw markup leaked');
+    assert(body.innerHTML.indexOf('&lt;img src=x') !== -1, 'value not escaped');
+    V.forceClosePanel();
+    return 'escaped';
+  });
+
+  // --- editor -------------------------------------------------------------
+  V.openPanel('edit');
+  await new Promise((r) => setTimeout(r, 400));
+
+  await check('the editor replaces the image with a canvas of the same size', () => {
+    const base = shadow.querySelector('#canvasWrap canvas');
+    assert(base, 'there is no editor canvas');
+    assert(base.width === 240, 'width=' + base.width);
+    assert(base.height === 160, 'height=' + base.height);
+    return base.width + 'x' + base.height;
+  });
+
+  await check('the editor canvas is centred in the stage', () => {
+    const base = shadow.querySelector('#canvasWrap canvas');
+    const [dx, dy] = centre(base, stage);
+    assert(dx < 1 && dy < 1, 'offset ' + dx.toFixed(2) + ',' + dy.toFixed(2));
+    return 'offset ' + dx.toFixed(2) + ',' + dy.toFixed(2);
+  });
+
+  await check('the editor reports unsaved edits only after a change', () => {
+    // Opening the editor is not a change in itself.
+    assert(V.editDirty === false, 'editDirty=' + V.editDirty);
+
+    const E = window.PV.EDITOR;
+    E.filterState.brightness = 140;
+    E.applyFilterStyle();
+    E.markDirty();
+    assert(V.editDirty === true, 'the change was not reported');
+
+    E.filterState.brightness = 100;
+    E.applyFilterStyle();
+    return 'dirty only after a change';
+  });
+
+  await check('closing the editor restores the image and clears the edits', () => {
+    V.forceClosePanel();
+    assert(window.PV.EDITOR.active === false, 'editor still active');
+    assert(window.PV.EDITOR.filterState.brightness === 100, 'filter survived');
+    assert(getComputedStyle(viewImg).display !== 'none', 'the image is still hidden');
+    assert(V.editDirty === false, 'editDirty=' + V.editDirty);
+    return 'reset';
+  });
+
+  V.openPanel('edit');
+  await new Promise((r) => setTimeout(r, 400));
+
+  await check('reopening the editor starts from a clean slate', () => {
+    assert(window.PV.EDITOR.filterState.brightness === 100, 'old filter came back');
+    return 'clean';
+  });
+
+  await check('the editor has no drawing tools left', () => {
+    const body = shadow.querySelector('#panelBody');
+    assert(!body.querySelector('#toolBrush'), 'the brush is still there');
+    assert(!body.querySelector('#toolEraser'), 'the eraser is still there');
+    assert(!body.querySelector('#addText'), 'the text tool is still there');
+    assert(!body.querySelector('#shapeRect'), 'the shapes are still there');
+    const sections = Array.prototype.map.call(
+      body.querySelectorAll('.pv-section-title'),
+      (t) => t.textContent.trim()
+    );
+    assert(sections.join(',') === 'Crop,Rotate / Flip,Resize,Adjust,Color,Light,Reset,Export / Save as',
+      'the sections are ' + sections.join(','));
+    return sections.join(', ');
+  });
+
+  await check('undo and redo are keyboard only', async () => {
+    const body = shadow.querySelector('#panelBody');
+    assert(!body.querySelector('#undoBtn'), 'the undo button is still there');
+    assert(!body.querySelector('#redoBtn'), 'the redo button is still there');
+    assert(body.querySelector('#resetBtn'), 'the reset button is missing');
+
+    // The shortcuts still work.
+    const E = window.PV.EDITOR;
+    E.rotateCanvas(90);
+    const rotated = E.baseCanvas.width;
+
+    window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'z', ctrlKey: true, bubbles: true
+    }));
+    assert(E.baseCanvas.width !== rotated, 'ctrl+z did not undo the rotation');
+
+    window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'y', ctrlKey: true, bubbles: true
+    }));
+    assert(E.baseCanvas.width === rotated, 'ctrl+y did not redo the rotation');
+
+    window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'z', ctrlKey: true, bubbles: true
+    }));
+    return 'keyboard only';
+  });
+
+  await check('the panel can be opened again after the editor was closed', () => {
+    V.forceClosePanel();
+    V.openPanel('properties');
+    assert(V.panelOpen === 'properties', 'panelOpen=' + V.panelOpen);
+    return 'panel=' + V.panelOpen;
+  });
+
+  V.openPanel('edit');
+  await new Promise((r) => setTimeout(r, 400));
+
+  // --- crop ---------------------------------------------------------------
+  await check('the crop overlay is built once and survives repositioning', () => {
+    const E = window.PV.EDITOR;
+    window.PV.Crop.start(E);
+    const layer = shadow.querySelector('#cropLayer');
+    const rect = layer.querySelector('.pv-crop-rect');
+    assert(rect, 'no crop rectangle was created');
+    assert(layer.hidden === false, 'the crop layer is still hidden');
+
+    // Repositioning must not replace the element, or an in-flight drag
+    // would lose its pointer capture.
+    for (let i = 0; i < 50; i++) window.PV.Crop.update(E);
+    assert(layer.querySelector('.pv-crop-rect') === rect, 'the crop rectangle was rebuilt');
+
+    window.PV.Crop.teardown(E);
+    assert(layer.hidden === true, 'the crop layer was not hidden again');
+    return 'stable';
+  });
+
+  await check('dragging a crop handle resizes the crop region', () => {
+    const E = window.PV.EDITOR;
+    window.PV.Crop.start(E);
+    const layer = shadow.querySelector('#cropLayer');
+    const rect = layer.querySelector('.pv-crop-rect');
+    const handle = rect.querySelector('.pv-crop-handle.se');
+    const r = handle.getBoundingClientRect();
+    const start = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    handle.setPointerCapture = function () {};
+    handle.dispatchEvent(new PointerEvent('pointerdown', {
+      clientX: start.x, clientY: start.y, bubbles: true, pointerId: 7
+    }));
+    window.dispatchEvent(new PointerEvent('pointermove', {
+      clientX: start.x + 40, clientY: start.y + 20, bubbles: true, pointerId: 7
+    }));
+    const w = E.crop.w;
+    assert(w > 100, 'the crop did not grow, w=' + w);
+    window.PV.Crop.teardown(E);
+    return 'crop width=' + Math.round(w);
+  });
+
+  await check('undo restores the crop', () => {
+    const E = window.PV.EDITOR;
+    const before = E.baseCanvas.width;
+    window.PV.Crop.start(E);
+    E.crop.w = 40;
+    E.crop.h = 20;
+    window.PV.Crop.apply(E);
+    assert(E.baseCanvas.width === 40, 'width=' + E.baseCanvas.width);
+    E.undo();
+    assert(E.baseCanvas.width === before, 'width after undo=' + E.baseCanvas.width);
+    return 'restored';
+  });
+
+  await check('redo re-applies the crop', () => {
+    const E = window.PV.EDITOR;
+    E.redo();
+    assert(E.baseCanvas.width === 40, 'width=' + E.baseCanvas.width);
+    E.undo();
+    return 're-applied';
+  });
+
+  // --- adjustments --------------------------------------------------------
+  await check('the adjustment worker is available', () => {
+    assert(window.PV.AdjustWorker.available(), 'the worker was not created');
+    return 'available';
+  });
+
+  await check('the CSS filter leaves the pixel adjustments to the worker', () => {
+    const E = window.PV.EDITOR;
+    E.filterState.temperature = 60;
+    const css = E.filterString();
+    assert(css.indexOf('sepia') === -1, 'the CSS filter still fakes the temperature: ' + css);
+    assert(css.indexOf('hue-rotate(180deg)') === -1, 'the CSS filter still inverts the image');
+    E.filterState.temperature = 0;
+    return css;
+  });
+
+  await check('the temperature adjustment really changes the pixels', async () => {
+    const E = window.PV.EDITOR;
+    const before = E.baseCtx.getImageData(0, 0, 1, 1).data;
+    const rBefore = before[0];
+    const bBefore = before[2];
+
+    E.filterState.temperature = 80;
+    await E.applyPixelAdjustments();
+
+    const after = E.baseCtx.getImageData(0, 0, 1, 1).data;
+    assert(after[0] > rBefore, 'the red channel did not increase: ' + rBefore + ' -> ' + after[0]);
+    assert(after[2] < bBefore, 'the blue channel did not decrease: ' + bBefore + ' -> ' + after[2]);
+    const detail = 'r ' + rBefore + '->' + after[0] + ', b ' + bBefore + '->' + after[2];
+    E.filterState.temperature = 0;
+    E.resetPixelAdjustments();
+    return detail;
+  });
+
+  await check('the exposure adjustment really changes the pixels', async () => {
+    const E = window.PV.EDITOR;
+    E.resetPixelAdjustments();
+    const before = E.baseCtx.getImageData(0, 0, 1, 1).data[0];
+
+    E.filterState.exposure = 60;
+    await E.applyPixelAdjustments();
+    const after = E.baseCtx.getImageData(0, 0, 1, 1).data[0];
+    assert(after > before, 'the image did not get brighter: ' + before + ' -> ' + after);
+
+    E.filterState.exposure = -60;
+    await E.applyPixelAdjustments();
+    const darker = E.baseCtx.getImageData(0, 0, 1, 1).data[0];
+    assert(darker < after, 'the image did not get darker: ' + after + ' -> ' + darker);
+
+    E.filterState.exposure = 0;
+    E.resetPixelAdjustments();
+    return before + ' -> ' + after + ' -> ' + darker;
+  });
+
+  await check('undoing an adjustment restores the pixels', async () => {
+    const E = window.PV.EDITOR;
+    E.resetPixelAdjustments();
+    const original = E.baseCtx.getImageData(0, 0, 1, 1).data[0];
+
+    // Simulate a committed adjustment.
+    const slider = E.panelBody.querySelector('input[data-key="exposure"]');
+    slider.value = 60;
+    slider.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    slider.dispatchEvent(new Event('input', { bubbles: true }));
+    slider.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 200));
+
+    const adjusted = E.baseCtx.getImageData(0, 0, 1, 1).data[0];
+    assert(adjusted !== original, 'the adjustment did not change anything');
+
+    E.undo();
+    const restored = E.baseCtx.getImageData(0, 0, 1, 1).data[0];
+    assert(restored === original, 'the pixels were not restored: ' + original + ' -> ' + restored);
+    assert(E.filterState.exposure === 0, 'the slider state was not reset');
+    return original + ' -> ' + adjusted + ' -> ' + restored;
+  });
+
+  await check('baking the adjustments resets the live filter state', async () => {
+    V.openPanel('edit');
+    await new Promise((r) => setTimeout(r, 400));
+    const E = window.PV.EDITOR;
+
+    E.filterState.brightness = 160;
+    E.applyFilterStyle();
+    assert(E.baseCanvas.style.filter.indexOf('brightness(1.6)') !== -1,
+      'the filter was not applied: ' + E.baseCanvas.style.filter);
+
+    // Rotating bakes the pending adjustments into the pixels.
+    E.rotateCanvas(90);
+    await new Promise((r) => setTimeout(r, 100));
+
+    assert(E.filterState.brightness === 100,
+      'the filter state was not reset: ' + E.filterState.brightness);
+    assert(E.baseCanvas.style.filter.indexOf('brightness(1.6)') === -1,
+      'the filter is still applied on top of the baked pixels: ' + E.baseCanvas.style.filter);
+    assert(E.filterState.exposure === 0, 'the pixel adjustments were not reset');
+    E.undo();
+    return 'reset';
+  });
+
+  // --- the crop follows the zoom ------------------------------------------
+  await check('the crop overlay follows the image when the zoom changes', () => {
+    const E = window.PV.EDITOR;
+    window.PV.Crop.start(E);
+    const layer = shadow.querySelector('#cropLayer');
+    const rect = layer.querySelector('.pv-crop-rect');
+    const before = rect.style.left;
+
+    V.view.scale = V.view.scale * 1.5;
+    V.applyTransform();
+    const after = rect.style.left;
+
+    assert(before !== after, 'the crop rectangle did not follow the zoom');
+    window.PV.Crop.teardown(E);
+    V.fitToStage();
+    return before + ' -> ' + after;
+  });
+
+  // --- dragging ------------------------------------------------------------
+  await check('the image cannot be dragged out of the viewer', () => {
+    assert(viewImg.draggable === false, 'the image is still draggable');
+
+    // A native dragstart must be cancelled, otherwise dragging copies the
+    // image instead of panning it.
+    let prevented = false;
+    const event = new Event('dragstart', { bubbles: true, cancelable: true });
+    event.preventDefault = function () { prevented = true; };
+    root.dispatchEvent(event);
+    assert(prevented, 'dragstart was not cancelled');
+    return 'blocked';
+  });
+
+  await check('dragging a zoomed image pans it', () => {
+    const before = V.view.x;
+    V.view.scale = 8;
+    V.applyTransform();
+
+    const r = stage.getBoundingClientRect();
+    const opts = {
+      clientX: r.left + r.width / 2,
+      clientY: r.top + r.height / 2,
+      bubbles: true,
+      pointerId: 3
+    };
+    stage.setPointerCapture = function () {};
+    stage.dispatchEvent(new PointerEvent('pointerdown', opts));
+    stage.dispatchEvent(new PointerEvent('pointermove', {
+      clientX: opts.clientX + 60, clientY: opts.clientY, bubbles: true, pointerId: 3
+    }));
+    stage.dispatchEvent(new PointerEvent('pointerup', {
+      clientX: opts.clientX + 60, clientY: opts.clientY, bubbles: true, pointerId: 3
+    }));
+
+    const panned = V.view.x;
+    assert(panned !== before, 'the image did not pan: x=' + panned);
+    V.fitToStage();
+    return 'x ' + before + ' -> ' + panned;
+  });
+
+  await check('the middle button pans while the editor is open', async () => {
+    V.openPanel('edit');
+    await new Promise((r) => setTimeout(r, 400));
+
+    V.view.scale = 8;
+    V.applyTransform();
+    const before = V.view.x;
+
+    const r = stage.getBoundingClientRect();
+    const opts = {
+      clientX: r.left + r.width / 2,
+      clientY: r.top + r.height / 2,
+      button: 1,
+      bubbles: true,
+      pointerId: 7
+    };
+    stage.setPointerCapture = function () {};
+    stage.dispatchEvent(new PointerEvent('pointerdown', opts));
+    stage.dispatchEvent(new PointerEvent('pointermove', {
+      clientX: opts.clientX + 40, clientY: opts.clientY, button: 1, bubbles: true, pointerId: 7
+    }));
+    stage.dispatchEvent(new PointerEvent('pointerup', {
+      clientX: opts.clientX + 40, clientY: opts.clientY, button: 1, bubbles: true, pointerId: 7
+    }));
+
+    assert(V.view.x !== before, 'the middle button did not pan the image');
+    V.fitToStage();
+    V.forceClosePanel();
+    return 'panned';
+  });
+
+  // --- loading -------------------------------------------------------------
+  await check('a PNG is detected as editable', async () => {
+    const data = await realLoad('/icons/icon32.png');
+    assert(data.editable === true, 'the PNG is not editable: ' + (data.editReason || ''));
+    assert(data.mimeType === 'image/png', 'mime=' + data.mimeType);
+    assert(data.width === 32 && data.height === 32, data.width + 'x' + data.height);
+    return data.mimeType + ' ' + data.width + 'x' + data.height;
+  });
+
+  await check('the real image type is taken from the bytes, not the server', async () => {
+    const data = await realLoad('/wrong-type.png');
+    assert(data.mimeType === 'image/png', 'mime=' + data.mimeType);
+    assert(data.editable === true, 'the image is not editable');
+    return 'sniffed ' + data.mimeType;
+  });
+
+  await check('an SVG is editable even though createImageBitmap may refuse it', async () => {
+    const svg = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='80'%3E%3Crect width='120' height='80' fill='%2344c2ff'/%3E%3C/svg%3E";
+    const data = await realLoad(svg);
+    assert(data.editable === true, 'the SVG is not editable: ' + (data.editReason || ''));
+    assert(data.mimeType === 'image/svg+xml', 'mime=' + data.mimeType);
+    assert(data.width === 120 && data.height === 80, data.width + 'x' + data.height);
+    return data.mimeType + ' ' + data.width + 'x' + data.height;
+  });
+
+  await check('an image from another origin without CORS is view only', async () => {
+    // The background worker is stubbed out in the harness, so a cross
+    // origin image cannot be downloaded at all.
+    const data = await realLoad('http://127.0.0.1:9/nope.png');
+    assert(data.editable === false, 'the image should not be editable');
+    assert(data.editReason, 'there is no explanation for why it cannot be edited');
+    return data.editReason;
+  });
+
+  await check('an image picked from disk is editable', async () => {
+    const response = await fetch('/icons/icon32.png');
+    const blob = await response.blob();
+    const file = new File([blob], 'my-photo.png', { type: 'image/png' });
+    const data = await window.PV.ImageLoader.loadBytes(
+      await file.arrayBuffer(), file.name, file.type
+    );
+    assert(data, 'the loader returned nothing');
+    assert(data.editable === true, 'not editable: ' + (data.editReason || ''));
+    assert(data.name === 'my-photo.png', data.name);
+    assert(data.mimeType === 'image/png', data.mimeType);
+    return data.name + ' ' + data.mimeType;
+  });
+
+  await check('the viewer shows a picked file and can edit it', async () => {
+    const response = await fetch('/icons/icon32.png');
+    const blob = await response.blob();
+    const file = new File([blob], 'picked.png', { type: 'image/png' });
+
+    await V.showFile(file);
+    await new Promise((r) => setTimeout(r, 300));
+
+    assert(V.data.name === 'picked.png', 'name=' + V.data.name);
+    assert(V.data.editable === true, 'the picked file is not editable');
+    const editBtn = shadow.querySelector('[data-action="edit"]');
+    assert(editBtn.style.opacity === '', 'the edit button is still dimmed');
+    assert(shadow.querySelector('#fileName').textContent === 'picked.png',
+      'the file name is ' + shadow.querySelector('#fileName').textContent);
+    return 'shown';
+  });
+
+  // --- opening -------------------------------------------------------------
+  await check('the open button is gone from the top bar', () => {
+    const btn = shadow.querySelector('[data-action="open"]');
+    assert(!btn, 'the open button is still in the top bar');
+    return 'removed';
+  });
+
+  await check('the o key opens a local image', () => {
+    const originalPick = V.pickLocalFile;
+    let picked = false;
+    V.pickLocalFile = () => { picked = true; };
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'o', bubbles: true }));
+    assert(picked === true, 'the o key did not open the file picker');
+
+    V.pickLocalFile = originalPick;
+    return 'shortcut';
+  });
+
+  await check('open makes the photo on screen editable without a picker', async () => {
+    const originalLoad = window.PV.ImageLoader.load;
+    const originalApply = V.applyData;
+    const originalSource = V.sourceUrl;
+    let picked = false;
+    const originalPick = V.pickLocalFile;
+
+    V.pickLocalFile = () => { picked = true; };
+    let applied = null;
+    V.applyData = (data, url) => { applied = { data: data, url: url }; };
+    window.PV.ImageLoader.load = async () => ({
+      sourceUrl: 'file:///C:/photos/same-photo.jpg',
+      name: 'same-photo.jpg', mimeType: 'image/jpeg', size: 10, lastModified: null,
+      width: 100, height: 80, buffer: null, exif: null, editable: true,
+      editReason: '', bitmap: null, fallbackImg: null
+    });
+
+    V.sourceUrl = 'file:///C:/photos/same-photo.jpg';
+    await V.openLocalFile();
+
+    assert(picked === false, 'the file picker opened even though the photo could be read');
+    assert(applied, 'the photo was not reloaded');
+    assert(applied.data.name === 'same-photo.jpg', 'name=' + applied.data.name);
+    assert(applied.data.editable === true, 'the photo is still not editable');
+    assert(applied.url === V.sourceUrl, 'a different photo was opened');
+
+    window.PV.ImageLoader.load = originalLoad;
+    V.applyData = originalApply;
+    V.pickLocalFile = originalPick;
+    V.sourceUrl = originalSource;
+    return 'same photo, editable';
+  });
+
+  await check('open falls back to the picker when the file cannot be read', async () => {
+    const originalLoad = window.PV.ImageLoader.load;
+    const originalApply = V.applyData;
+    const originalSource = V.sourceUrl;
+    let picked = false;
+    const originalPick = V.pickLocalFile;
+
+    V.pickLocalFile = () => { picked = true; };
+    V.applyData = () => {};
+    window.PV.ImageLoader.load = async () => ({
+      sourceUrl: 'file:///C:/photos/unreadable.jpg',
+      name: 'unreadable.jpg', mimeType: '', size: null, lastModified: null,
+      width: 100, height: 80, buffer: null, exif: null, editable: false,
+      editReason: 'could not be read', bitmap: null, fallbackImg: null
+    });
+
+    V.sourceUrl = 'file:///C:/photos/unreadable.jpg';
+    await V.openLocalFile();
+
+    assert(picked === true, 'the file picker did not open as a fallback');
+
+    window.PV.ImageLoader.load = originalLoad;
+    V.applyData = originalApply;
+    V.pickLocalFile = originalPick;
+    V.sourceUrl = originalSource;
+    return 'picker';
+  });
+
+  // --- reset ---------------------------------------------------------------
+  await check('the reset button is in the edit panel', async () => {
+    V.openPanel('edit');
+    await new Promise((r) => setTimeout(r, 400));
+    const btn = shadow.querySelector('#resetBtn');
+    assert(btn, 'there is no reset button');
+    assert(btn.disabled === true, 'the reset button should start out disabled');
+    return 'present';
+  });
+
+  await check('reset discards every edit', async () => {
+    const E = window.PV.EDITOR;
+
+    // Crop the image and move a slider.
+    window.PV.Crop.start(E);
+    E.crop.w = Math.max(8, Math.round(E.baseCanvas.width / 2));
+    E.crop.h = Math.max(8, Math.round(E.baseCanvas.height / 2));
+    window.PV.Crop.apply(E);
+
+    E.filterState.brightness = 150;
+    E.applyFilterStyle();
+
+    assert(E.baseCanvas.width !== E.data.width, 'the image was not cropped');
+    assert(E.filterState.brightness === 150, 'the filter was not applied');
+
+    // Now reset.
+    E.reset();
+    assert(E.filterState.brightness === 100, 'the filter survived the reset');
+    assert(E.baseCanvas.width === E.data.width && E.baseCanvas.height === E.data.height,
+      'the canvas was not restored to the original size: ' +
+      E.baseCanvas.width + 'x' + E.baseCanvas.height +
+      ' (expected ' + E.data.width + 'x' + E.data.height + ')');
+    assert(shadow.querySelector('#resetBtn').disabled === false, 'the reset button should be enabled');
+    assert(V.editDirty === false, 'the viewer still reports unsaved edits');
+    return 'reset';
+  });
+
+  await check('the reset itself can be undone', () => {
+    const E = window.PV.EDITOR;
+    E.undo();
+    assert(E.filterState.brightness === 150, 'the filter did not come back');
+    assert(E.baseCanvas.width !== E.data.width, 'the crop did not come back');
+    assert(V.editDirty === true, 'the viewer does not report the restored edits');
+    E.redo();
+    assert(E.filterState.brightness === 100, 'the reset was not redone');
+    E.undo();
+    return 'undoable';
+  });
+
+  await check('reset restores the original pixels', () => {
+    const E = window.PV.EDITOR;
+    const before = E.baseCtx.getImageData(0, 0, 1, 1).data[0];
+    E.performReset();
+    const after = E.baseCtx.getImageData(0, 0, 1, 1).data[0];
+    assert(before === after, 'the pixels differ: ' + before + ' -> ' + after);
+    E.undo();
+    return 'original';
+  });
+
+  // --- the dropdown --------------------------------------------------------
+  await check('the crop aspect is a styled dropdown', async () => {
+    V.openPanel('edit');
+    await new Promise((r) => setTimeout(r, 400));
+    const select = shadow.querySelector('#cropAspect');
+    assert(select, 'the select is gone from the DOM');
+    assert(select.classList.contains('pv-select-hidden'), 'the native select is still visible');
+
+    const trigger = shadow.querySelector('.pv-select-trigger');
+    assert(trigger, 'there is no dropdown trigger');
+    assert(trigger.textContent.indexOf('Free') !== -1, 'the trigger shows "' + trigger.textContent + '"');
+    assert(getComputedStyle(trigger).borderRadius !== '0px', 'the trigger is not rounded');
+    return 'styled';
+  });
+
+  await check('picking an option updates the select and the crop', () => {
+    const select = shadow.querySelector('#cropAspect');
+    const trigger = shadow.querySelector('.pv-select-trigger');
+    const list = trigger.parentElement.querySelector('.pv-select-list');
+
+    trigger.click();
+    assert(list.dataset.open === 'true', 'the list did not open');
+
+    const option = Array.prototype.find.call(
+      list.querySelectorAll('.pv-select-option'),
+      (o) => o.dataset.value === '16:9'
+    );
+    assert(option, 'there is no 16:9 option');
+    option.click();
+
+    assert(select.value === '16:9', 'the select value is ' + select.value);
+    assert(list.dataset.open === 'false', 'the list did not close');
+    assert(Math.abs(window.PV.EDITOR.cropAspect - 16 / 9) < 1e-9,
+      'the crop aspect is ' + window.PV.EDITOR.cropAspect);
+    assert(trigger.textContent.indexOf('16:9') !== -1,
+      'the trigger shows "' + trigger.textContent + '"');
+    return select.value;
+  });
+
+  await check('the aspect can be picked before the crop starts', () => {
+    const E = window.PV.EDITOR;
+    assert(E.crop === null, 'a crop is already running');
+    assert(Math.abs(E.cropAspect - 16 / 9) < 1e-9, 'the aspect was not remembered');
+    window.PV.Crop.start(E);
+    assert(Math.abs(E.crop.aspect - 16 / 9) < 1e-9, 'the crop did not use the aspect');
+    window.PV.Crop.teardown(E);
+    return 'remembered';
+  });
+
+  await check('the dropdown can be used with the keyboard', () => {
+    const trigger = shadow.querySelector('.pv-select-trigger');
+    const list = trigger.parentElement.querySelector('.pv-select-list');
+
+    trigger.focus();
+    trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    assert(list.dataset.open === 'true', 'the list did not open with the keyboard');
+
+    // Inside a shadow tree the focus is tracked by the shadow root.
+    const options = list.querySelectorAll('.pv-select-option');
+    options[0].focus();
+    assert(shadow.activeElement === options[0], 'the option did not take the focus');
+
+    options[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    assert(shadow.activeElement === options[1], 'the arrow key did not move the focus');
+
+    shadow.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert(list.dataset.open === 'false', 'the list did not close with Escape');
+    assert(shadow.activeElement === trigger, 'the focus did not return to the trigger');
+    return 'keyboard';
+  });
+
+  await check('the dropdown is not clipped by the panel', () => {
+    const trigger = shadow.querySelector('.pv-select-trigger');
+    const list = trigger.parentElement.querySelector('.pv-select-list');
+    trigger.click();
+    assert(list.dataset.open === 'true', 'the list did not open');
+
+    const listRect = list.getBoundingClientRect();
+    const triggerRect = trigger.getBoundingClientRect();
+    // The list has to sit under the trigger, in viewport coordinates.
+    assert(Math.abs(listRect.left - triggerRect.left) < 2,
+      'the list is not aligned with the trigger: ' + listRect.left + ' vs ' + triggerRect.left);
+    assert(listRect.top >= triggerRect.bottom - 2,
+      'the list is not below the trigger: ' + listRect.top);
+    assert(listRect.height > 40, 'the list looks cut off: height=' + listRect.height);
+    assert(listRect.bottom <= window.innerHeight + 1, 'the list runs off the screen');
+    return 'aligned';
+  });
+
+  await report();
+}
+
+main().catch(async (err) => {
+  results.push({ name: 'harness crashed', ok: false, detail: String(err && err.stack || err) });
+  await report();
+});
+</script>
+</body>
+</html>

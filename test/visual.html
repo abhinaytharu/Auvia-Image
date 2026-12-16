@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Auvia Image - visual check</title>
+<style>html,body{margin:0;height:100%;background:#222;}</style>
+</head>
+<body>
+<script src="/lib/transform.js"></script>
+<script src="/lib/exif.js"></script>
+<script src="/lib/image-loader.js"></script>
+<script src="/lib/history.js"></script>
+<script src="/lib/adjust-worker.js"></script>
+<script src="/content/detector.js"></script>
+<script src="/content/bars.js"></script>
+<script src="/content/panels.js"></script>
+<script src="/content/viewer.js"></script>
+<script src="/content/properties.js"></script>
+<script src="/content/dropdown.js"></script>
+<script src="/content/adjustments.js"></script>
+<script src="/content/crop.js"></script>
+<script src="/content/export.js"></script>
+<script src="/content/editor.js"></script>
+<script src="/content/shortcuts.js"></script>
+<script>
+window.chrome = {
+  runtime: {
+    getURL: (p) => '/' + p,
+    sendMessage: (msg, cb) => { if (cb) cb({ ok: false, error: 'no background' }); },
+    lastError: null
+  }
+};
+
+const W = 1280, H = 860;
+const IMG = 'data:image/svg+xml,' + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '">' +
+  '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">' +
+  '<stop offset="0" stop-color="#2b5876"/><stop offset="0.5" stop-color="#4e4376"/>' +
+  '<stop offset="1" stop-color="#c94b4b"/></linearGradient></defs>' +
+  '<rect width="' + W + '" height="' + H + '" fill="url(#g)"/>' +
+  '<circle cx="' + (W * 0.3) + '" cy="' + (H * 0.35) + '" r="150" fill="#ffd166" opacity="0.85"/>' +
+  '<rect x="' + (W * 0.55) + '" y="' + (H * 0.5) + '" width="420" height="240" rx="24" fill="#0f2027" opacity="0.8"/>' +
+  '<text x="' + (W * 0.58) + '" y="' + (H * 0.5 + 120) + '" font-family="sans-serif" font-size="64" fill="#f5f5f5">Auvia Image</text>' +
+  '</svg>'
+);
+
+async function main() {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const shadow = host.attachShadow({ mode: 'open' });
+  const link = document.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = '/ui/viewer.css';
+  shadow.appendChild(link);
+  await new Promise((r) => link.addEventListener('load', r, { once: true }));
+
+  const fixture = new Image();
+  await new Promise((res, rej) => { fixture.onload = res; fixture.onerror = rej; fixture.src = IMG; });
+
+  window.PV.ImageLoader.load = async () => ({
+    sourceUrl: IMG, name: 'sample-photo.svg', mimeType: 'image/svg+xml', size: 204800,
+    lastModified: 'Mon, 20 Oct 2026 10:00:00 GMT', width: fixture.naturalWidth,
+    height: fixture.naturalHeight, buffer: null,
+    exif: { make: 'Canon', model: 'EOS R6', lens: 'RF 24-70mm F2.8', dateTaken: '2026:10:18 14:32:07',
+             exposureTime: 0.008, aperture: 2.8, iso: 400, focalLength: 35, flash: 0, orientation: 1,
+             software: 'Auvia Image', gps: { lat: 51.50735, lon: -0.12776 } },
+    editable: true, bitmap: null, fallbackImg: fixture
+  });
+
+  const V = window.PV.Viewer;
+  V.init(shadow, IMG, fixture);
+  await new Promise((r) => setTimeout(r, 500));
+
+  // Open the editor so the screenshot shows the editing UI.
+  V.openPanel('edit');
+  await new Promise((r) => setTimeout(r, 600));
+
+  // Open the Adjust section so the sliders are visible.
+  const sections = shadow.querySelectorAll('.pv-section');
+  if (sections[3]) sections[3].classList.add('open');
+}
+main();
+</script>
+</body>
+</html>

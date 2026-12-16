@@ -1,0 +1,500 @@
+/* The variables must be scoped to an element inside the shadow tree.
+   `:root` matches the *document* root, which does not exist in a shadow
+   tree, so every var() below would silently fall back to its initial
+   value: no stage size, no bar height, no panel width, no colours.
+
+   The dark theme is the only theme: it is used whatever the system
+   preference is. */
+.pv-root {
+  --pv-bg: #111;
+  --pv-text: #f5f5f5;
+  --pv-muted: #a0a0a0;
+  --pv-glass-bg: rgba(30, 30, 30, 0.55);
+  --pv-glass-border: rgba(255, 255, 255, 0.12);
+  --pv-glass-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
+  --pv-accent: #4cc2ff;
+  --pv-danger: #ff5c5c;
+  --pv-radius: 12px;
+  --pv-bar-h: 52px;
+  --pv-panel-w: 360px;
+}
+
+* { box-sizing: border-box; }
+
+.pv-root {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: var(--pv-bg);
+  color: var(--pv-text);
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  user-select: none;
+}
+.pv-backdrop {
+  position: absolute;
+  inset: -40px;
+  background-size: cover;
+  background-position: center;
+  filter: blur(48px) brightness(0.55) saturate(1.2);
+  transform: scale(1.15);
+  z-index: 0;
+}
+
+.pv-stage {
+  position: absolute;
+  inset: var(--pv-bar-h) 0 var(--pv-bar-h) 0;
+  z-index: 1;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: right 220ms ease;
+}
+
+/* On wide screens the panel is a sidebar, so the stage shrinks instead of
+   letting the panel cover the image. */
+@media (min-width: 769px) {
+  .pv-root.panel-open .pv-stage { right: var(--pv-panel-w); }
+  /* In fullscreen the panels are gone, so the image gets the whole screen. */
+  .pv-root.pv-fullscreen .pv-stage { right: 0; }
+}
+
+/* Fullscreen is for looking at the photo, not for working in it. The bars
+   are hidden, so the stage must not keep room for them either. */
+.pv-root.pv-fullscreen .pv-stage {
+  top: 0;
+  bottom: 0;
+}
+
+.pv-root.pv-fullscreen .pv-topbar,
+.pv-root.pv-fullscreen .pv-bottombar,
+.pv-root.pv-fullscreen .pv-panel,
+.pv-root.pv-fullscreen .pv-scrim {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.pv-canvas-wrap {
+  position: relative;
+  /* Sized by JS to match the active content, so the wrap keeps a real box
+     even when the <img> is hidden and only the canvas is showing. */
+  width: 0;
+  height: 0;
+  transform-origin: center center;
+  will-change: transform;
+}
+
+/* Every content element is centred inside the wrap. The wrap's own box is
+   sized to the content, so the content centre is also the wrap centre -
+   which is what the pan/zoom and crop maths assume. */
+.pv-canvas-wrap > img,
+.pv-canvas-wrap > canvas {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: block;
+  max-width: none;
+  max-height: none;
+  image-rendering: auto;
+  /* Dragging the image must pan it, not start a native drag-and-drop that
+     would copy the image and break the pan. */
+  -webkit-user-drag: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.pv-topbar,
+.pv-bottombar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: var(--pv-bar-h);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  padding: 0 16px;
+  gap: 12px;
+}
+
+.pv-topbar { top: 0; }
+.pv-bottombar { bottom: 0; }
+
+.glass {
+  background: var(--pv-glass-bg);
+  border: 1px solid var(--pv-glass-border);
+  box-shadow: var(--pv-glass-shadow);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+  .glass {
+    background: rgba(30, 30, 30, 0.92);
+  }
+}
+
+.pv-top-left,
+.pv-top-center,
+.pv-top-right,
+.pv-bottom-left,
+.pv-bottom-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pv-top-left { flex: 0 0 auto; }
+.pv-top-center {
+  flex: 1 1 auto;
+  justify-content: center;
+  min-width: 0;
+}
+.pv-top-right { flex: 0 0 auto; }
+.pv-bottom-left { flex: 1 1 auto; min-width: 0; }
+.pv-bottom-right { flex: 0 0 auto; }
+
+.pv-filename {
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pv-btn {
+  border: 0;
+  background: transparent;
+  color: var(--pv-text);
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.pv-btn:hover { background: rgba(255,255,255,0.12); }
+.pv-btn:focus-visible {
+  outline: 2px solid var(--pv-accent);
+  outline-offset: 2px;
+}
+.pv-btn.active { background: rgba(76,194,255,0.2); }
+.pv-btn.danger { color: var(--pv-danger); }
+.pv-btn.danger:hover { background: rgba(255,92,92,0.16); }
+.pv-btn:disabled { opacity: 0.38; cursor: default; }
+.pv-btn:disabled:hover { background: transparent; }
+
+.pv-icon {
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
+}
+
+.pv-panel {
+  position: absolute;
+  top: var(--pv-bar-h);
+  right: 0;
+  bottom: var(--pv-bar-h);
+  width: var(--pv-panel-w);
+  z-index: 6;
+  transform: translateX(100%);
+  transition: transform 220ms ease;
+  display: flex;
+  flex-direction: column;
+}
+.pv-panel.open { transform: translateX(0); }
+
+.pv-panel-header {
+  padding: 14px 16px;
+  font-size: 15px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--pv-glass-border);
+}
+
+.pv-panel-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 12px 16px 20px;
+}
+
+.pv-scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(0,0,0,0.35);
+  /* Below the top/bottom bars (z-index 5) so they stay clickable, and below
+     the panel (z-index 6) so the panel stays on top. */
+  z-index: 4;
+  display: none;
+}
+.pv-scrim.show { display: block; }
+
+.pv-error {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 24px;
+  background: rgba(0,0,0,0.7);
+}
+.pv-error.show { display: flex; }
+
+.pv-confirm {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0,0,0,0.5);
+}
+.pv-confirm.show { display: flex; }
+.pv-confirm-box {
+  background: var(--pv-glass-bg);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid var(--pv-glass-border);
+  border-radius: var(--pv-radius);
+  padding: 20px;
+  max-width: 360px;
+  width: 90%;
+}
+.pv-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.pv-section {
+  border: 1px solid var(--pv-glass-border);
+  border-radius: 10px;
+  margin-bottom: 10px;
+  overflow: hidden;
+}
+.pv-section-title {
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  background: rgba(255,255,255,0.06);
+  border: 0;
+  color: var(--pv-text);
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 13px;
+}
+.pv-section-body {
+  padding: 10px 12px 12px;
+  display: none;
+}
+.pv-section.open .pv-section-body { display: block; }
+
+.pv-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+.pv-field label {
+  font-size: 12px;
+  color: var(--pv-muted);
+}
+.pv-value {
+  color: var(--pv-text);
+  font-weight: 600;
+}
+.pv-field input,
+.pv-field select {
+  background: rgba(255,255,255,0.08);
+  border: 1px solid var(--pv-glass-border);
+  color: var(--pv-text);
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-size: 13px;
+}
+.pv-field input:focus,
+.pv-field select:focus {
+  outline: 2px solid var(--pv-accent);
+  outline-offset: 1px;
+}
+
+.pv-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.pv-row > * { flex: 1 1 auto; }
+
+.pv-slider {
+  width: 100%;
+}
+
+/* Dropdown ---------------------------------------------------------- */
+
+.pv-select {
+  position: relative;
+  width: 100%;
+}
+
+.pv-select-hidden {
+  display: none !important;
+}
+
+.pv-select-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--pv-glass-border);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--pv-text);
+  font-size: 13px;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+.pv-select-trigger:hover { background: rgba(255, 255, 255, 0.1); }
+.pv-select-trigger:focus-visible {
+  outline: 2px solid var(--pv-accent);
+  outline-offset: 2px;
+}
+.pv-select-trigger[aria-expanded="true"] {
+  border-color: var(--pv-accent);
+  background: rgba(76, 194, 255, 0.14);
+}
+
+.pv-select-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pv-select-chevron {
+  display: inline-flex;
+  flex: 0 0 auto;
+  opacity: 0.65;
+}
+.pv-select-chevron svg {
+  width: 16px;
+  height: 16px;
+  fill: currentColor;
+  transition: transform 160ms ease;
+}
+.pv-select-trigger[aria-expanded="true"] .pv-select-chevron svg {
+  transform: rotate(180deg);
+}
+
+.pv-select-list {
+  /* Shown with the Popover API, so it lives in the top layer: the panel
+     slides in with a transform, and a transformed ancestor would otherwise
+     become the containing block and clip the list. */
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 5px;
+  border-radius: 12px;
+  border: 1px solid var(--pv-glass-border);
+  background: rgba(26, 26, 30, 0.97);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+  width: max-content;
+  max-width: 100vw;
+  max-height: 260px;
+  overflow-y: auto;
+  color: var(--pv-text);
+  animation: pv-select-in 140ms ease;
+}
+.pv-select-list.up {
+  animation-name: pv-select-in-up;
+}
+.pv-select-list[popover]:not(:popover-open) {
+  display: none;
+}
+
+@keyframes pv-select-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes pv-select-in-up {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+.pv-select-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  cursor: pointer;
+  user-select: none;
+}
+.pv-select-option:hover,
+.pv-select-option.active {
+  background: rgba(255, 255, 255, 0.1);
+}
+.pv-select-option[aria-selected="true"] {
+  color: var(--pv-accent);
+  font-weight: 600;
+}
+.pv-select-check {
+  display: inline-flex;
+  flex: 0 0 auto;
+  opacity: 0;
+}
+.pv-select-check svg {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+}
+.pv-select-option[aria-selected="true"] .pv-select-check { opacity: 1; }
+
+.pv-crop-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.pv-crop-rect {
+  position: absolute;
+  border: 2px solid var(--pv-accent);
+  box-shadow: 0 0 0 9999px rgba(0,0,0,0.45);
+  pointer-events: auto;
+  cursor: move;
+}
+.pv-crop-handle {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  background: #fff;
+  border: 2px solid var(--pv-accent);
+  border-radius: 2px;
+}
+.pv-crop-handle.nw { top: -6px; left: -6px; cursor: nwse-resize; }
+.pv-crop-handle.ne { top: -6px; right: -6px; cursor: nesw-resize; }
+.pv-crop-handle.sw { bottom: -6px; left: -6px; cursor: nesw-resize; }
+.pv-crop-handle.se { bottom: -6px; right: -6px; cursor: nwse-resize; }
+
+.pv-hint {
+  font-size: 11px;
+  color: var(--pv-muted);
+  margin-top: 6px;
+}
+
+@media (max-width: 768px) {
+  .pv-panel {
+    width: 100%;
+    top: var(--pv-bar-h);
+    bottom: var(--pv-bar-h);
+  }
+  .pv-scrim.show { display: block; }
+}
